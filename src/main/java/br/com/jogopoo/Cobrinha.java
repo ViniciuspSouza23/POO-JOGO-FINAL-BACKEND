@@ -5,6 +5,11 @@ import java.awt.Graphics2D;
 import java.awt.GradientPaint;
 import java.awt.BasicStroke;
 import java.awt.Point;
+import java.awt.Polygon;
+import java.awt.Shape;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +30,7 @@ public class Cobrinha extends ElementoJogo {
     private Color corCorpo = COR_PADRAO;
     private Color corCabeca = new Color(34, 197, 94);
     private Direcao direcao = Direcao.DIREITA;
+    private Formato formato = Formato.ARREDONDADO;
     private int crescimentoPendente;
 
     public Cobrinha(int x, int y) {
@@ -85,6 +91,16 @@ public class Cobrinha extends ElementoJogo {
         posicoesAnteriores = capturarPosicoes();
     }
 
+    public void restaurarPosicaoAnterior() {
+        Point cabecaAnterior = posicoesAnteriores.get(0);
+        definirPosicao(cabecaAnterior.x, cabecaAnterior.y);
+        corpo.clear();
+        for (int i = 1; i < posicoesAnteriores.size(); i++) {
+            corpo.add(new Point(posicoesAnteriores.get(i)));
+        }
+        posicoesAnteriores = capturarPosicoes();
+    }
+
     public Color getCor() {
         return corCorpo;
     }
@@ -97,6 +113,14 @@ public class Cobrinha extends ElementoJogo {
                 ? Math.max(0.35f, hsb[2] * 0.75f)
                 : Math.min(1.0f, hsb[2] + 0.25f);
         corCabeca = Color.getHSBColor(hsb[0], hsb[1], brilhoCabeca);
+    }
+
+    public Formato getFormato() {
+        return formato;
+    }
+
+    public void definirFormato(Formato novoFormato) {
+        formato = Objects.requireNonNull(novoFormato, "O formato da cobrinha não pode ser nulo.");
     }
 
     public boolean ocupa(int x, int y) {
@@ -139,29 +163,24 @@ public class Cobrinha extends ElementoJogo {
         int xPixel = (int) Math.round(x * tamanhoCelula) + 1;
         int yPixel = (int) Math.round(y * tamanhoCelula) + 1;
         graficos.setColor(new Color(5, 10, 20, 80));
-        graficos.fillRoundRect(
+        graficos.fill(criarForma(
                 xPixel + 2,
                 yPixel + 3,
                 tamanhoCelula - 2,
-                tamanhoCelula - 2,
-                10,
-                10);
+                tamanhoCelula - 2));
         GradientPaint degradedeCabeca = new GradientPaint(
                 xPixel, yPixel, corCorpo.brighter(),
                 xPixel + tamanhoCelula, yPixel + tamanhoCelula, corCabeca);
         graficos.setPaint(degradedeCabeca);
-        graficos.fillRoundRect(
+        graficos.fill(criarForma(
                 xPixel,
                 yPixel,
                 tamanhoCelula - 2,
-                tamanhoCelula - 2,
-                10,
-                10);
+                tamanhoCelula - 2));
         graficos.setColor(new Color(255, 255, 255, 70));
         graficos.setStroke(new BasicStroke(1.2f));
-        graficos.drawRoundRect(
-                xPixel + 2, yPixel + 2,
-                tamanhoCelula - 6, tamanhoCelula - 6, 8, 8);
+        graficos.draw(criarForma(
+                xPixel + 2, yPixel + 2, tamanhoCelula - 6, tamanhoCelula - 6));
         desenharOlhos(graficos, xPixel, yPixel, tamanhoCelula);
     }
 
@@ -173,24 +192,20 @@ public class Cobrinha extends ElementoJogo {
         int yPixel = (int) Math.round(y * tamanhoCelula) + 1;
 
         graficos.setColor(new Color(5, 10, 20, 55));
-        graficos.fillRoundRect(
+        graficos.fill(criarForma(
                 xPixel + 2,
                 yPixel + 3,
                 tamanhoCelula - 2,
-                tamanhoCelula - 2,
-                8,
-                8);
+                tamanhoCelula - 2));
         GradientPaint degradedeCorpo = new GradientPaint(
                 xPixel, yPixel, corCorpo.brighter(),
                 xPixel + tamanhoCelula, yPixel + tamanhoCelula, corCorpo);
         graficos.setPaint(degradedeCorpo);
-        graficos.fillRoundRect(
+        graficos.fill(criarForma(
                 xPixel,
                 yPixel,
                 tamanhoCelula - 2,
-                tamanhoCelula - 2,
-                8,
-                8);
+                tamanhoCelula - 2));
         graficos.setColor(new Color(255, 255, 255, 45));
         graficos.fillRoundRect(
                 xPixel + 4,
@@ -199,6 +214,24 @@ public class Cobrinha extends ElementoJogo {
                 3,
                 3,
                 3);
+    }
+
+    private Shape criarForma(int x, int y, int largura, int altura) {
+        switch (formato) {
+            case QUADRADO:
+                return new Rectangle2D.Float(x, y, largura, altura);
+            case ARREDONDADO:
+                return new RoundRectangle2D.Float(x, y, largura, altura, 8, 8);
+            case REDONDO:
+                return new Ellipse2D.Float(x, y, largura, altura);
+            case DIAMANTE:
+                return new Polygon(
+                        new int[] {x + largura / 2, x + largura, x + largura / 2, x},
+                        new int[] {y, y + altura / 2, y + altura, y + altura / 2},
+                        4);
+            default:
+                throw new IllegalStateException("Formato desconhecido.");
+        }
     }
 
     private void desenharOlhos(Graphics2D graficos, int x, int y, int tamanhoCelula) {
@@ -304,6 +337,35 @@ public class Cobrinha extends ElementoJogo {
                 default:
                     throw new IllegalStateException("Direção desconhecida.");
             }
+        }
+    }
+
+    public enum Formato {
+        QUADRADO("🟩", "Quadrado", "QUAD."),
+        ARREDONDADO("🟢", "Arredondado", "ARRED."),
+        REDONDO("🔵", "Redondo", "REDON."),
+        DIAMANTE("🔷", "Diamante", "DIAM.");
+
+        private final String emoji;
+        private final String nome;
+        private final String rotulo;
+
+        Formato(String emoji, String nome, String rotulo) {
+            this.emoji = emoji;
+            this.nome = nome;
+            this.rotulo = rotulo;
+        }
+
+        public String getEmoji() {
+            return emoji;
+        }
+
+        public String getNome() {
+            return nome;
+        }
+
+        public String getRotulo() {
+            return rotulo;
         }
     }
 }

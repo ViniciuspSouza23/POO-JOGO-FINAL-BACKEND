@@ -4,28 +4,45 @@ import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.FontMetrics;
+import java.awt.Frame;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridLayout;
+import java.awt.Insets;
+import java.awt.Polygon;
 import java.awt.RadialGradientPaint;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
+import javax.swing.BorderFactory;
+import javax.swing.ButtonGroup;
 import javax.swing.JButton;
+import javax.swing.Icon;
 import javax.swing.JColorChooser;
 import javax.swing.InputMap;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JRadioButtonMenuItem;
+import javax.swing.SwingUtilities;
 import javax.swing.KeyStroke;
 import javax.swing.Timer;
 
@@ -35,10 +52,8 @@ import javax.swing.Timer;
 public class PainelJogo extends JPanel {
     private static final long serialVersionUID = 1L;
 
-    // Geometria fixa do tabuleiro e intervalos de animação/movimento.
-    private static final int TAMANHO_CELULA = 20;
-    private static final int COLUNAS = 30;
-    private static final int LINHAS = 30;
+    // Geometria do tabuleiro e intervalos de animação/movimento.
+    private static final int LARGURA_MINIMA_JANELA = 600;
     private static final int ALTURA_CABECALHO = 64;
     private static final int INTERVALO_RENDERIZACAO_MS = 16;
     private static final long PASSO_MOVIMENTO_NS = 120_000_000L;
@@ -47,8 +62,9 @@ public class PainelJogo extends JPanel {
     private static final long DURACAO_PODER_NS = 5_000_000_000L;
     private static final long DURACAO_ENTRADA_NS = 650_000_000L;
     private static final long DURACAO_FEEDBACK_NS = 450_000_000L;
-    private static final Rectangle BOTAO_COR = new Rectangle(216, 14, 104, 36);
-    private static final Rectangle BOTAO_FUNDO = new Rectangle(326, 14, 104, 36);
+    private static final Rectangle BOTAO_COR = new Rectangle(216, 14, 71, 36);
+    private static final Rectangle BOTAO_AMBIENTE = new Rectangle(292, 14, 71, 36);
+    private static final Rectangle BOTAO_FORMATO = new Rectangle(368, 14, 71, 36);
 
     // Paleta compartilhada pelo fundo, tabuleiro, cartões e textos.
     private static final Color FUNDO = new Color(11, 18, 32);
@@ -64,7 +80,8 @@ public class PainelJogo extends JPanel {
     // A referência ao tipo base permite desenhar subclasses por despacho polimórfico.
     private final List<ElementoJogo> elementos = new ArrayList<>();
     private final JButton botaoCor = criarBotaoCor();
-    private final JButton botaoFundo = criarBotaoFundo();
+    private final JButton botaoAmbiente = criarBotaoAmbiente();
+    private final JButton botaoFormato = criarBotaoFormato();
     private final JButton botaoAcao = criarBotaoAcao();
 
     // Estado e dados da partida atual.
@@ -74,7 +91,10 @@ public class PainelJogo extends JPanel {
     private int pontuacao;
     private boolean venceu;
     private Color corSelecionada = Cobrinha.COR_PADRAO;
-    private Color corFundoTabuleiro = TABULEIRO;
+    private Cobrinha.Formato formatoSelecionado = Cobrinha.Formato.ARREDONDADO;
+    private Ambiente ambiente = Ambiente.ILHA;
+    private Mapa mapaSelecionado = Mapa.MEDIO;
+    private Color corFundoTabuleiro = ambiente.corFundo;
     private Rectangle botaoIniciar;
 
     // Referências temporais para movimento interpolado e feedback visual.
@@ -91,30 +111,21 @@ public class PainelJogo extends JPanel {
         // Configura o tabuleiro, controles acessíveis e atualizações da tela inicial.
         setLayout(new BorderLayout());
         setBackground(FUNDO);
-        setPreferredSize(new Dimension(
-                COLUNAS * TAMANHO_CELULA,
-                LINHAS * TAMANHO_CELULA + ALTURA_CABECALHO));
+        atualizarTamanhoPainel();
         setLayout(null);
         add(botaoCor);
-        add(botaoFundo);
+        add(botaoAmbiente);
+        add(botaoFormato);
         add(botaoAcao);
-        botaoCor.setBounds(BOTAO_COR);
-        botaoCor.setOpaque(false);
-        botaoCor.setContentAreaFilled(false);
-        botaoCor.setBorderPainted(false);
-        botaoCor.setFocusPainted(false);
-        botaoCor.setFocusable(true);
+        configurarBotaoSeletor(botaoCor, BOTAO_COR);
         botaoCor.setToolTipText("Escolher cor da cobrinha");
         botaoCor.getAccessibleContext().setAccessibleName("Trocar cor da cobrinha");
 
-        botaoFundo.setBounds(BOTAO_FUNDO);
-        botaoFundo.setOpaque(false);
-        botaoFundo.setContentAreaFilled(false);
-        botaoFundo.setBorderPainted(false);
-        botaoFundo.setFocusPainted(false);
-        botaoFundo.setFocusable(true);
-        botaoFundo.setToolTipText("Escolher cor de fundo do tabuleiro");
-        botaoFundo.getAccessibleContext().setAccessibleName("Trocar cor de fundo do tabuleiro");
+        configurarBotaoSeletor(botaoAmbiente, BOTAO_AMBIENTE);
+        atualizarDescricaoAmbiente();
+
+        configurarBotaoSeletor(botaoFormato, BOTAO_FORMATO);
+        atualizarDescricaoFormato();
 
         botaoAcao.setBounds(139, 400, 322, 37);
         botaoAcao.setOpaque(false);
@@ -140,15 +151,50 @@ public class PainelJogo extends JPanel {
     private JButton criarBotaoCor() {
         JButton botao = new JButton();
         botao.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
-        botao.addActionListener(event -> escolherCor());
+        configurarBotaoSeletor(botao, BOTAO_COR);
+        botao.setToolTipText("Escolher cor da cobrinha");
+        botao.getAccessibleContext().setAccessibleName("Escolher cor da cobrinha");
+        botao.addActionListener(event -> mostrarPaletaCores(
+                botao,
+                new Color[] {
+                    new Color(74, 222, 128),
+                    new Color(56, 189, 248),
+                    new Color(250, 204, 21),
+                    new Color(244, 114, 182),
+                    new Color(192, 132, 252),
+                    new Color(248, 113, 113),
+                    new Color(241, 245, 249),
+                    new Color(249, 115, 22)
+                },
+                corSelecionada,
+                "Escolher outra cor para a cobrinha",
+                cor -> aplicarCorCobrinha(cor)));
         return botao;
     }
 
-    private JButton criarBotaoFundo() {
+    private JButton criarBotaoAmbiente() {
         JButton botao = new JButton();
         botao.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
-        botao.addActionListener(event -> escolherCorFundo());
+        configurarBotaoSeletor(botao, BOTAO_AMBIENTE);
+        botao.addActionListener(event -> mostrarAmbientes(botao));
         return botao;
+    }
+
+    private JButton criarBotaoFormato() {
+        JButton botao = new JButton();
+        botao.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        configurarBotaoSeletor(botao, BOTAO_FORMATO);
+        botao.addActionListener(event -> mostrarFormatos(botao));
+        return botao;
+    }
+
+    private void configurarBotaoSeletor(JButton botao, Rectangle limites) {
+        botao.setBounds(limites);
+        botao.setOpaque(false);
+        botao.setContentAreaFilled(false);
+        botao.setBorderPainted(false);
+        botao.setFocusPainted(false);
+        botao.setFocusable(true);
     }
 
     private JButton criarBotaoAcao() {
@@ -157,45 +203,226 @@ public class PainelJogo extends JPanel {
         return botao;
     }
 
-    private void escolherCor() {
-        // Preserva o estado da partida enquanto o seletor modal de cor está aberto.
-        boolean estavaJogando = estado == Estado.JOGANDO;
-        if (estavaJogando) {
-            temporizador.stop();
+    private void aplicarCorCobrinha(Color cor) {
+        if (!configuracoesDisponiveis()) {
+            return;
         }
-
-        Color novaCor = JColorChooser.showDialog(this, "Escolha a cor da cobrinha", corSelecionada);
-        if (novaCor != null) {
-            corSelecionada = novaCor;
-            if (cobrinha != null) {
-                cobrinha.definirCor(novaCor);
-            }
-        }
-
-        if (estavaJogando) {
-            ultimoQuadroNs = System.nanoTime();
-            temporizador.start();
+        corSelecionada = cor;
+        if (cobrinha != null) {
+            cobrinha.definirCor(cor);
         }
         repaint();
     }
 
-    private void escolherCorFundo() {
-        boolean estavaJogando = estado == Estado.JOGANDO;
-        if (estavaJogando) {
-            temporizador.stop();
+    private void mostrarAmbientes(JButton ancora) {
+        if (!configuracoesDisponiveis()) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        ButtonGroup grupo = new ButtonGroup();
+        for (Ambiente opcao : Ambiente.values()) {
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(
+                    opcao.emoji + "  " + opcao.nome,
+                    new AmostraCor(opcao.corDestaque),
+                    opcao == ambiente);
+            item.setEnabled(configuracoesDisponiveis());
+            item.addActionListener(event -> {
+                if (!configuracoesDisponiveis()) {
+                    return;
+                }
+                ambiente = opcao;
+                corFundoTabuleiro = opcao.corFundo;
+                atualizarDescricaoAmbiente();
+                repaint();
+            });
+            grupo.add(item);
+            menu.add(item);
+        }
+        menu.addSeparator();
+        JMenu menuMapa = new JMenu("\uD83D\uDDFA\uFE0F  Mapa: " + mapaSelecionado.rotulo);
+        menuMapa.setIcon(new AmostraMapa(mapaSelecionado));
+        menuMapa.setToolTipText("O tamanho pode ser alterado fora da partida.");
+        ButtonGroup grupoMapa = new ButtonGroup();
+        boolean podeAlterarMapa = configuracoesDisponiveis();
+        menuMapa.setEnabled(podeAlterarMapa);
+        for (Mapa mapa : Mapa.values()) {
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(
+                    mapa.emoji + "  " + mapa.nome
+                            + " (" + mapa.colunas + " x " + mapa.linhas + ")",
+                    new AmostraMapa(mapa),
+                    mapa == mapaSelecionado);
+            item.setEnabled(podeAlterarMapa);
+            item.addActionListener(event -> selecionarMapa(mapa));
+            grupoMapa.add(item);
+            menuMapa.add(item);
+        }
+        menu.add(menuMapa);
+        menu.show(ancora, 0, ancora.getHeight());
+    }
+
+    private void selecionarMapa(Mapa mapa) {
+        if (!configuracoesDisponiveis() || mapa == mapaSelecionado) {
+            return;
         }
 
-        Color novaCor = JColorChooser.showDialog(
-                this, "Escolha a cor de fundo do tabuleiro", corFundoTabuleiro);
-        if (novaCor != null) {
-            corFundoTabuleiro = novaCor;
+        mapaSelecionado = mapa;
+        if (estado == Estado.FIM) {
+            estado = Estado.INICIO;
+            cobrinha = null;
+            comida = null;
+            pontuacao = 0;
+            venceu = false;
         }
 
-        if (estavaJogando) {
-            ultimoQuadroNs = System.nanoTime();
-            temporizador.start();
-        }
+        atualizarTamanhoPainel();
+        inicioEntradaNs = System.nanoTime();
+        ultimoQuadroNs = inicioEntradaNs;
+        tempoAcumuladoNs = 0;
+        temporizador.start();
+        atualizarDescricaoAmbiente();
         repaint();
+    }
+
+    private void atualizarTamanhoPainel() {
+        int largura = Math.max(
+                LARGURA_MINIMA_JANELA, mapaSelecionado.colunas * tamanhoCelula());
+        int altura = mapaSelecionado.linhas * tamanhoCelula() + ALTURA_CABECALHO;
+        setPreferredSize(new Dimension(largura, altura));
+        revalidate();
+
+        java.awt.Window janela = SwingUtilities.getWindowAncestor(this);
+        if (janela instanceof Frame) {
+            ((Frame) janela).pack();
+            janela.setLocationRelativeTo(null);
+        }
+    }
+
+    private int larguraTabuleiro() {
+        return mapaSelecionado.colunas * tamanhoCelula();
+    }
+
+    private int alturaTabuleiro() {
+        return mapaSelecionado.linhas * tamanhoCelula();
+    }
+
+    private int tamanhoCelula() {
+        return mapaSelecionado.tamanhoCelula;
+    }
+
+    private int margemHorizontalTabuleiro() {
+        return Math.max(0, (getWidth() - larguraTabuleiro()) / 2);
+    }
+
+    private boolean configuracoesDisponiveis() {
+        return estado == Estado.INICIO || estado == Estado.FIM;
+    }
+
+    private void atualizarEstadoSeletores() {
+        boolean disponiveis = configuracoesDisponiveis();
+        botaoCor.setEnabled(disponiveis);
+        botaoAmbiente.setEnabled(disponiveis);
+        botaoFormato.setEnabled(disponiveis);
+        atualizarDescricaoAmbiente();
+        atualizarDescricaoFormato();
+        botaoCor.setToolTipText(disponiveis
+                ? "Escolher cor da cobrinha."
+                : "A cor só pode ser alterada fora da partida.");
+    }
+
+    private void mostrarFormatos(JButton ancora) {
+        if (!configuracoesDisponiveis()) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        ButtonGroup grupo = new ButtonGroup();
+        for (Cobrinha.Formato formato : Cobrinha.Formato.values()) {
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem(
+                    formato.getEmoji() + "  " + formato.getNome(),
+                    new AmostraFormato(formato, corSelecionada),
+                    formato == formatoSelecionado);
+            item.addActionListener(event -> {
+                if (!configuracoesDisponiveis()) {
+                    return;
+                }
+                formatoSelecionado = formato;
+                if (cobrinha != null) {
+                    cobrinha.definirFormato(formato);
+                }
+                atualizarDescricaoFormato();
+                repaint();
+            });
+            grupo.add(item);
+            menu.add(item);
+        }
+        menu.show(ancora, 0, ancora.getHeight());
+    }
+
+    private void mostrarPaletaCores(
+            JButton ancora,
+            Color[] cores,
+            Color corAtual,
+            String tituloCorPersonalizada,
+            Consumer<Color> aplicarCor) {
+        if (!configuracoesDisponiveis()) {
+            return;
+        }
+        JPopupMenu menu = new JPopupMenu();
+        JPanel amostras = new JPanel(new GridLayout(2, 4, 5, 5));
+        amostras.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        for (Color cor : cores) {
+            JButton amostra = new JButton(new AmostraCor(cor));
+            amostra.setMargin(new Insets(3, 3, 3, 3));
+            amostra.setToolTipText(String.format(
+                    "#%02X%02X%02X", cor.getRed(), cor.getGreen(), cor.getBlue()));
+            amostra.getAccessibleContext().setAccessibleName(
+                    "Selecionar cor " + amostra.getToolTipText());
+            amostra.addActionListener(event -> {
+                menu.setVisible(false);
+                aplicarCor.accept(cor);
+            });
+            amostras.add(amostra);
+        }
+        menu.add(amostras);
+        menu.addSeparator();
+        JMenuItem personalizada = new JMenuItem("Escolher outra cor...");
+        personalizada.addActionListener(event ->
+                escolherCorPersonalizada(menu, tituloCorPersonalizada, corAtual, aplicarCor));
+        menu.add(personalizada);
+        menu.show(ancora, 0, ancora.getHeight());
+    }
+
+    private void escolherCorPersonalizada(
+            JPopupMenu menu, String titulo, Color corAtual, Consumer<Color> aplicarCor) {
+        if (!configuracoesDisponiveis()) {
+            return;
+        }
+        menu.setVisible(false);
+        Color novaCor = JColorChooser.showDialog(this, titulo, corAtual);
+        if (novaCor != null) {
+            aplicarCor.accept(novaCor);
+        }
+    }
+
+    private void atualizarDescricaoAmbiente() {
+        botaoAmbiente.setToolTipText("Ambiente: " + ambiente.nome
+                + ". Mapa: " + mapaSelecionado.rotulo
+                + (configuracoesDisponiveis()
+                        ? ". Clique para trocar."
+                        : ". Alterações disponíveis fora da partida."));
+        botaoAmbiente.getAccessibleContext().setAccessibleName(
+                "Escolher ambiente e tamanho do mapa. Ambiente atual: " + ambiente.nome
+                        + ". Mapa " + mapaSelecionado.nome + ".");
+    }
+
+    private void atualizarDescricaoFormato() {
+        botaoFormato.setToolTipText("Formato atual: "
+                + formatoSelecionado.getNome()
+                + (configuracoesDisponiveis()
+                        ? ". Clique para trocar."
+                        : ". Alterações disponíveis fora da partida."));
+        botaoFormato.getAccessibleContext().setAccessibleName(
+                "Escolher formato da cobrinha. Formato atual: "
+                        + formatoSelecionado.getNome());
     }
 
     private void configurarTeclas() {
@@ -240,10 +467,12 @@ public class PainelJogo extends JPanel {
         // Alterna entre jogo e pausa sem alterar a posição ou a pontuação.
         if (estado == Estado.JOGANDO) {
             estado = Estado.PAUSADO;
+            atualizarEstadoSeletores();
             temporizador.stop();
             repaint();
         } else if (estado == Estado.PAUSADO) {
             estado = Estado.JOGANDO;
+            atualizarEstadoSeletores();
             ultimoQuadroNs = System.nanoTime();
             tempoAcumuladoNs = 0;
             temporizador.start();
@@ -254,8 +483,11 @@ public class PainelJogo extends JPanel {
     private void iniciarOuReiniciar() {
         // Reinicializa os dados somente ao iniciar uma nova partida ou após o fim.
         if (estado == Estado.INICIO || estado == Estado.FIM) {
-            cobrinha = new Cobrinha(COLUNAS / 2, LINHAS / 2);
+            cobrinha = new Cobrinha(
+                    mapaSelecionado.colunas / 2,
+                    mapaSelecionado.linhas / 2);
             cobrinha.definirCor(corSelecionada);
+            cobrinha.definirFormato(formatoSelecionado);
             comida = new Comida(0, 0);
             pontuacao = 0;
             venceu = false;
@@ -264,6 +496,7 @@ public class PainelJogo extends JPanel {
             multiplicadorRestanteNs = 0;
             escudoAtivo = false;
             estado = Estado.JOGANDO;
+            atualizarEstadoSeletores();
             posicionarComida();
             tempoAcumuladoNs = 0;
             ultimoQuadroNs = System.nanoTime();
@@ -300,17 +533,24 @@ public class PainelJogo extends JPanel {
         cobrinha.mover();
 
         // Aplica primeiro as condições de derrota antes de verificar a comida.
-        boolean colidiuNaParede = cobrinha.getX() < 0 || cobrinha.getX() >= COLUNAS
-                || cobrinha.getY() < 0 || cobrinha.getY() >= LINHAS;
+        boolean colidiuNaParede = cobrinha.getX() < 0
+                || cobrinha.getX() >= mapaSelecionado.colunas
+                || cobrinha.getY() < 0
+                || cobrinha.getY() >= mapaSelecionado.linhas;
         boolean colidiuComOCorpo = cobrinha.colidiuComProprioCorpo();
         if (colidiuNaParede || colidiuComOCorpo) {
             if (escudoAtivo) {
                 escudoAtivo = false;
                 if (colidiuNaParede) {
-                    cobrinha.envolverNasBordas(COLUNAS, LINHAS);
+                    cobrinha.envolverNasBordas(
+                            mapaSelecionado.colunas, mapaSelecionado.linhas);
                 }
             } else {
+                if (colidiuNaParede) {
+                    cobrinha.restaurarPosicaoAnterior();
+                }
                 estado = Estado.FIM;
+                atualizarEstadoSeletores();
                 temporizador.stop();
                 return;
             }
@@ -407,8 +647,8 @@ public class PainelJogo extends JPanel {
     private void posicionarComida() {
         List<java.awt.Point> celulasLivres = new ArrayList<>();
         // Busca as posições disponíveis para evitar que a comida apareça sob a cobrinha.
-        for (int y = 0; y < LINHAS; y++) {
-            for (int x = 0; x < COLUNAS; x++) {
+        for (int y = 0; y < mapaSelecionado.linhas; y++) {
+            for (int x = 0; x < mapaSelecionado.colunas; x++) {
                 if (!cobrinha.ocupa(x, y)) {
                     celulasLivres.add(new java.awt.Point(x, y));
                 }
@@ -419,6 +659,7 @@ public class PainelJogo extends JPanel {
         if (celulasLivres.isEmpty()) {
             venceu = true;
             estado = Estado.FIM;
+            atualizarEstadoSeletores();
             temporizador.stop();
             return;
         }
@@ -477,43 +718,16 @@ public class PainelJogo extends JPanel {
                 statusPoder.equals("SETAS / WASD") ? 11 : 9));
         g2.drawString(statusPoder, 62, 46);
 
-        boolean sobreBotaoCor = botaoCor.getModel().isRollover() || botaoCor.hasFocus();
-        g2.setColor(sobreBotaoCor ? new Color(48, 70, 94) : new Color(29, 43, 63));
-        g2.fillRoundRect(BOTAO_COR.x, BOTAO_COR.y, BOTAO_COR.width, BOTAO_COR.height, 12, 12);
-        g2.setColor(sobreBotaoCor ? new Color(96, 122, 150) : new Color(48, 66, 91));
-        g2.drawRoundRect(BOTAO_COR.x, BOTAO_COR.y, BOTAO_COR.width, BOTAO_COR.height, 12, 12);
-        g2.setColor(corSelecionada);
-        g2.fillOval(BOTAO_COR.x + 10, BOTAO_COR.y + 9, 18, 18);
-        g2.setColor(ajustarContraste(corSelecionada, 0.65f));
-        g2.drawOval(BOTAO_COR.x + 9, BOTAO_COR.y + 8, 20, 20);
-        g2.setColor(brighter(corSelecionada));
-        g2.fillOval(BOTAO_COR.x + 13, BOTAO_COR.y + 12, 5, 5);
-        g2.setColor(TEXTO);
-        g2.setFont(new Font("SansSerif", Font.BOLD, 10));
-        g2.drawString("COBRINHA", BOTAO_COR.x + 35, BOTAO_COR.y + 22);
-
-        boolean sobreBotaoFundo = botaoFundo.getModel().isRollover() || botaoFundo.hasFocus();
-        g2.setColor(sobreBotaoFundo ? new Color(48, 70, 94) : new Color(29, 43, 63));
-        g2.fillRoundRect(
-                BOTAO_FUNDO.x, BOTAO_FUNDO.y,
-                BOTAO_FUNDO.width, BOTAO_FUNDO.height, 12, 12);
-        g2.setColor(sobreBotaoFundo ? new Color(96, 122, 150) : new Color(48, 66, 91));
-        g2.drawRoundRect(
-                BOTAO_FUNDO.x, BOTAO_FUNDO.y,
-                BOTAO_FUNDO.width, BOTAO_FUNDO.height, 12, 12);
-        int amostraX = BOTAO_FUNDO.x + 9;
-        int amostraY = BOTAO_FUNDO.y + 9;
-        g2.setColor(corFundoTabuleiro);
-        g2.fillRoundRect(amostraX, amostraY, 17, 18, 4, 4);
-        g2.setColor(ajustarContraste(corFundoTabuleiro, 0.65f));
-        g2.drawRoundRect(amostraX, amostraY, 17, 18, 4, 4);
-        g2.drawLine(amostraX + 5, amostraY + 3, amostraX + 5, amostraY + 15);
-        g2.drawLine(amostraX + 11, amostraY + 3, amostraX + 11, amostraY + 15);
-        g2.drawLine(amostraX + 3, amostraY + 6, amostraX + 14, amostraY + 6);
-        g2.drawLine(amostraX + 3, amostraY + 12, amostraX + 14, amostraY + 12);
-        g2.setColor(TEXTO);
-        g2.setFont(new Font("SansSerif", Font.BOLD, 10));
-        g2.drawString("FUNDO", BOTAO_FUNDO.x + 34, BOTAO_FUNDO.y + 22);
+        desenharBotaoSeletor(g2, botaoCor, BOTAO_COR, "COBRA", corSelecionada);
+        desenharBotaoSeletor(
+                g2, botaoAmbiente, BOTAO_AMBIENTE, ambiente.rotulo, ambiente.corDestaque);
+        g2.setColor(TEXTO_SECUNDARIO);
+        g2.setFont(new Font("SansSerif", Font.PLAIN, 7));
+        g2.drawString(
+                mapaSelecionado.colunas + " x " + mapaSelecionado.linhas,
+                BOTAO_AMBIENTE.x + 27,
+                BOTAO_AMBIENTE.y + 32);
+        desenharBotaoFormato(g2);
 
         int larguraCartao = 138;
         int xCartao = getWidth() - larguraCartao - 16;
@@ -548,8 +762,9 @@ public class PainelJogo extends JPanel {
         g2.setColor(estado == Estado.JOGANDO ? DESTAQUE : TEXTO_SECUNDARIO);
         g2.fillOval(xCartao + larguraCartao - 24, 20, 8, 8);
 
-        int largura = COLUNAS * TAMANHO_CELULA;
-        int altura = LINHAS * TAMANHO_CELULA;
+        int largura = larguraTabuleiro();
+        int altura = alturaTabuleiro();
+        g2.translate(margemHorizontalTabuleiro(), 0);
         Color celulaAlternada = ajustarContraste(corFundoTabuleiro, 0.025f);
         Color corGrade = ajustarContraste(corFundoTabuleiro, 0.05f);
         Color corGradePrincipal = ajustarContraste(corFundoTabuleiro, 0.10f);
@@ -559,38 +774,49 @@ public class PainelJogo extends JPanel {
         g2.setPaint(tabuleiroGradiente);
         g2.fillRect(0, ALTURA_CABECALHO, largura, altura);
 
+        desenharPaisagemAmbiente(g2, largura, altura);
+        desenharTexturaAmbiente(g2);
+
         g2.setPaint(new RadialGradientPaint(
                 new Point2D.Float(largura / 2f, ALTURA_CABECALHO + altura / 2f),
                 largura * 0.78f,
                 new float[] {0f, 1f},
                 new Color[] {
-                    new Color(74, 222, 128, 22),
-                    new Color(74, 222, 128, 0)
+                    new Color(
+                            ambiente.corDestaque.getRed(),
+                            ambiente.corDestaque.getGreen(),
+                            ambiente.corDestaque.getBlue(),
+                            22),
+                    new Color(
+                            ambiente.corDestaque.getRed(),
+                            ambiente.corDestaque.getGreen(),
+                            ambiente.corDestaque.getBlue(),
+                            0)
                 }));
         g2.fillRect(0, ALTURA_CABECALHO, largura, altura);
 
         g2.setColor(celulaAlternada);
         // Separa visualmente as células sem competir com os elementos do jogo.
-        for (int y = 0; y < LINHAS; y++) {
-            for (int x = 0; x < COLUNAS; x++) {
+        for (int y = 0; y < mapaSelecionado.linhas; y++) {
+            for (int x = 0; x < mapaSelecionado.colunas; x++) {
                 if ((x + y) % 2 == 0) {
                     g2.fillRect(
-                            x * TAMANHO_CELULA + 1,
-                            ALTURA_CABECALHO + y * TAMANHO_CELULA + 1,
-                            TAMANHO_CELULA - 1,
-                            TAMANHO_CELULA - 1);
+                            x * tamanhoCelula() + 1,
+                            ALTURA_CABECALHO + y * tamanhoCelula() + 1,
+                            tamanhoCelula() - 1,
+                            tamanhoCelula() - 1);
                 }
             }
         }
 
         g2.setColor(new Color(255, 255, 255, 8));
         // Aplica uma textura discreta e determinística ao tabuleiro.
-        for (int y = 0; y < LINHAS; y++) {
-            for (int x = 0; x < COLUNAS; x++) {
+        for (int y = 0; y < mapaSelecionado.linhas; y++) {
+            for (int x = 0; x < mapaSelecionado.colunas; x++) {
                 if ((x * 7 + y * 13) % 19 == 0) {
                     g2.fillRect(
-                            x * TAMANHO_CELULA + 9,
-                            ALTURA_CABECALHO + y * TAMANHO_CELULA + 9,
+                            x * tamanhoCelula() + 9,
+                            ALTURA_CABECALHO + y * tamanhoCelula() + 9,
                             2,
                             2);
                 }
@@ -598,31 +824,268 @@ public class PainelJogo extends JPanel {
         }
 
         // Desenha a grade com linhas principais a cada cinco células.
-        for (int x = 0; x <= COLUNAS; x++) {
+        for (int x = 0; x <= mapaSelecionado.colunas; x++) {
             if (x % 5 == 0) {
                 g2.setColor(corGradePrincipal);
             } else {
                 g2.setColor(corGrade);
             }
-            int posicaoX = x * TAMANHO_CELULA;
+            int posicaoX = x * tamanhoCelula();
             g2.drawLine(posicaoX, ALTURA_CABECALHO, posicaoX, ALTURA_CABECALHO + altura);
         }
-        for (int y = 0; y <= LINHAS; y++) {
+        for (int y = 0; y <= mapaSelecionado.linhas; y++) {
             if (y % 5 == 0) {
                 g2.setColor(corGradePrincipal);
             } else {
                 g2.setColor(corGrade);
             }
-            int posicaoY = ALTURA_CABECALHO + y * TAMANHO_CELULA;
+            int posicaoY = ALTURA_CABECALHO + y * tamanhoCelula();
             g2.drawLine(0, posicaoY, largura, posicaoY);
         }
 
         g2.setColor(new Color(46, 62, 87));
         g2.drawRect(0, ALTURA_CABECALHO, largura - 1, altura - 1);
 
-        g2.setColor(new Color(74, 222, 128, 18));
+        g2.setColor(new Color(
+                ambiente.corDestaque.getRed(),
+                ambiente.corDestaque.getGreen(),
+                ambiente.corDestaque.getBlue(),
+                24));
         g2.setStroke(new BasicStroke(2f));
         g2.drawRect(3, ALTURA_CABECALHO + 3, largura - 7, altura - 7);
+        g2.translate(-margemHorizontalTabuleiro(), 0);
+    }
+
+    private void desenharBotaoSeletor(
+            Graphics2D g2, JButton botao, Rectangle limites, String rotulo, Color corAmostra) {
+        desenharFundoBotaoSeletor(g2, botao, limites);
+        g2.setColor(botao.isEnabled() ? corAmostra : new Color(
+                corAmostra.getRed(), corAmostra.getGreen(), corAmostra.getBlue(), 110));
+        g2.fillRoundRect(limites.x + 7, limites.y + 9, 16, 18, 5, 5);
+        Color contorno = ajustarContraste(corAmostra, 0.65f);
+        g2.setColor(botao.isEnabled() ? contorno : new Color(
+                contorno.getRed(), contorno.getGreen(), contorno.getBlue(), 110));
+        g2.drawRoundRect(limites.x + 7, limites.y + 9, 16, 18, 5, 5);
+        desenharRotuloBotao(g2, botao, limites, rotulo);
+    }
+
+    private void desenharBotaoFormato(Graphics2D g2) {
+        desenharFundoBotaoSeletor(g2, botaoFormato, BOTAO_FORMATO);
+        int x = BOTAO_FORMATO.x + 7;
+        int y = BOTAO_FORMATO.y + 9;
+        Shape forma = criarFormaFormato(formatoSelecionado, x, y, 16, 18);
+        g2.setColor(botaoFormato.isEnabled() ? corSelecionada : new Color(
+                corSelecionada.getRed(), corSelecionada.getGreen(),
+                corSelecionada.getBlue(), 110));
+        g2.fill(forma);
+        Color contorno = ajustarContraste(corSelecionada, 0.65f);
+        g2.setColor(botaoFormato.isEnabled() ? contorno : new Color(
+                contorno.getRed(), contorno.getGreen(), contorno.getBlue(), 110));
+        g2.draw(forma);
+        desenharRotuloBotao(g2, botaoFormato, BOTAO_FORMATO, formatoSelecionado.getRotulo());
+    }
+
+    private void desenharFundoBotaoSeletor(
+            Graphics2D g2, JButton botao, Rectangle limites) {
+        boolean habilitado = botao.isEnabled();
+        boolean selecionado = habilitado
+                && (botao.getModel().isRollover() || botao.hasFocus());
+        g2.setColor(!habilitado
+                ? new Color(24, 33, 48)
+                : selecionado ? new Color(48, 70, 94) : new Color(29, 43, 63));
+        g2.fillRoundRect(limites.x, limites.y, limites.width, limites.height, 12, 12);
+        g2.setColor(!habilitado
+                ? new Color(38, 49, 66)
+                : selecionado ? new Color(96, 122, 150) : new Color(48, 66, 91));
+        g2.drawRoundRect(limites.x, limites.y, limites.width, limites.height, 12, 12);
+    }
+
+    private void desenharRotuloBotao(
+            Graphics2D g2, JButton botao, Rectangle limites, String rotulo) {
+        g2.setColor(botao.isEnabled() ? TEXTO : TEXTO_SECUNDARIO);
+        g2.setFont(new Font("SansSerif", Font.BOLD, 8));
+        g2.drawString(rotulo, limites.x + 27, limites.y + 22);
+    }
+
+    private static Shape criarFormaFormato(
+            Cobrinha.Formato formato, int x, int y, int largura, int altura) {
+        switch (formato) {
+            case QUADRADO:
+                return new Rectangle2D.Float(x, y, largura, altura);
+            case ARREDONDADO:
+                return new RoundRectangle2D.Float(x, y, largura, altura, 8, 8);
+            case REDONDO:
+                return new Ellipse2D.Float(x, y, largura, altura);
+            case DIAMANTE:
+                return new Polygon(
+                        new int[] {x + largura / 2, x + largura, x + largura / 2, x},
+                        new int[] {y, y + altura / 2, y + altura, y + altura / 2},
+                        4);
+            default:
+                throw new IllegalStateException("Formato desconhecido.");
+        }
+    }
+
+    private void desenharPaisagemAmbiente(Graphics2D g2, int largura, int altura) {
+        Graphics2D paisagem = (Graphics2D) g2.create();
+        paisagem.clipRect(0, ALTURA_CABECALHO, largura, altura);
+        int base = ALTURA_CABECALHO;
+        switch (ambiente) {
+            case ILHA:
+                paisagem.setColor(new Color(45, 212, 191, 24));
+                for (int y = base + 30; y < base + altura; y += 84) {
+                    for (int x = -35; x < largura; x += 112) {
+                        paisagem.drawArc(x, y, 72, 26, 0, 180);
+                        paisagem.drawArc(x + 36, y + 22, 72, 26, 0, 180);
+                    }
+                }
+                paisagem.setColor(new Color(250, 204, 21, 28));
+                paisagem.fillOval(largura - 148, base + 78, 118, 52);
+                paisagem.fillOval(28, base + altura - 112, 132, 58);
+                paisagem.setColor(new Color(255, 242, 190, 36));
+                paisagem.drawOval(largura - 148, base + 78, 118, 52);
+                paisagem.drawOval(28, base + altura - 112, 132, 58);
+                break;
+            case VULCAO:
+                paisagem.setColor(new Color(22, 18, 26, 72));
+                paisagem.fillPolygon(new Polygon(
+                        new int[] {largura / 5, largura / 2, largura * 4 / 5},
+                        new int[] {base + altura * 3 / 4, base + altura / 5,
+                            base + altura * 3 / 4},
+                        3));
+                paisagem.setColor(new Color(239, 68, 68, 52));
+                paisagem.drawLine(
+                        largura / 2, base + altura / 3,
+                        largura / 2 - 22, base + altura / 2);
+                paisagem.drawLine(
+                        largura / 2 - 22, base + altura / 2,
+                        largura / 2 + 11, base + altura * 3 / 5);
+                paisagem.drawLine(
+                        largura / 2 + 11, base + altura * 3 / 5,
+                        largura / 2 - 5, base + altura * 3 / 4);
+                paisagem.setColor(new Color(251, 146, 60, 60));
+                paisagem.drawLine(
+                        largura / 2 + 8, base + altura / 2,
+                        largura / 2 + 37, base + altura * 2 / 3);
+                paisagem.drawLine(
+                        largura / 2 + 37, base + altura * 2 / 3,
+                        largura / 2 + 30, base + altura * 3 / 4);
+                break;
+            case FLORESTA:
+                for (int y = base + 38; y < base + altura; y += 152) {
+                    desenharArvore(paisagem, -8, y);
+                    desenharArvore(paisagem, largura - 58, y + 66);
+                }
+                paisagem.setColor(new Color(163, 230, 53, 26));
+                for (int x = 26; x < largura; x += 88) {
+                    paisagem.drawArc(x, base + altura - 44, 34, 24, 0, 180);
+                }
+                break;
+            case NEVE:
+                paisagem.setColor(new Color(30, 64, 92, 56));
+                paisagem.fillPolygon(new Polygon(
+                        new int[] {0, largura / 4, largura / 2, largura * 3 / 4, largura},
+                        new int[] {base + altura * 3 / 4, base + altura / 3,
+                            base + altura * 3 / 4, base + altura / 4,
+                            base + altura * 3 / 4},
+                        5));
+                paisagem.setColor(new Color(224, 242, 254, 78));
+                paisagem.drawLine(
+                        largura / 4, base + altura / 3,
+                        largura / 3, base + altura / 2);
+                paisagem.drawLine(
+                        largura / 3, base + altura / 2,
+                        largura / 2, base + altura * 3 / 4);
+                paisagem.drawLine(
+                        largura * 3 / 4, base + altura / 4,
+                        largura * 5 / 6, base + altura / 2);
+                paisagem.drawLine(
+                        largura * 5 / 6, base + altura / 2,
+                        largura, base + altura * 3 / 4);
+                paisagem.setColor(new Color(224, 242, 254, 38));
+                for (int y = base + 46; y < base + altura; y += 116) {
+                    for (int x = 35; x < largura; x += 104) {
+                        paisagem.fillOval(x, y, 3, 3);
+                    }
+                }
+                break;
+            default:
+                throw new IllegalStateException("Ambiente desconhecido.");
+        }
+        paisagem.dispose();
+    }
+
+    private void desenharArvore(Graphics2D g2, int x, int y) {
+        g2.setColor(new Color(107, 78, 55, 42));
+        g2.fillRoundRect(x + 23, y + 24, 10, 34, 5, 5);
+        g2.setColor(new Color(34, 139, 94, 38));
+        g2.fillOval(x, y + 8, 48, 34);
+        g2.fillOval(x + 12, y - 4, 42, 34);
+        g2.fillOval(x + 24, y + 10, 42, 34);
+        g2.setColor(new Color(163, 230, 53, 28));
+        g2.drawArc(x + 8, y + 16, 34, 20, 20, 125);
+    }
+
+    private void desenharTexturaAmbiente(Graphics2D g2) {
+        Color detalhe = new Color(
+                ambiente.corDestaque.getRed(),
+                ambiente.corDestaque.getGreen(),
+                ambiente.corDestaque.getBlue(),
+                68);
+        Color detalheSecundario = new Color(
+                ambiente.corTextura.getRed(),
+                ambiente.corTextura.getGreen(),
+                ambiente.corTextura.getBlue(),
+                76);
+        g2.setColor(detalhe);
+        for (int y = 0; y < mapaSelecionado.linhas; y++) {
+            for (int x = 0; x < mapaSelecionado.colunas; x++) {
+                if ((x * 3 + y * 7) % 7 != 0) {
+                    continue;
+                }
+
+                int px = x * tamanhoCelula() + 5;
+                int py = ALTURA_CABECALHO + y * tamanhoCelula() + 5;
+                switch (ambiente) {
+                    case ILHA:
+                        g2.drawArc(px - 2, py + 1, 12, 8, 0, 180);
+                        g2.drawArc(px + 3, py + 5, 11, 6, 0, 180);
+                        if ((x + y) % 3 == 0) {
+                            g2.setColor(detalheSecundario);
+                            g2.fillOval(px + 10, py + 2, 3, 3);
+                            g2.setColor(detalhe);
+                        }
+                        break;
+                    case VULCAO:
+                        g2.setColor(detalheSecundario);
+                        g2.fillOval(px + 2, py + 2, 5, 5);
+                        g2.setColor(detalhe);
+                        g2.drawLine(px, py, px + 4, py + 5);
+                        g2.drawLine(px + 4, py + 5, px + 7, py + 2);
+                        g2.drawLine(px + 7, py + 2, px + 11, py + 8);
+                        break;
+                    case FLORESTA:
+                        g2.fillOval(px + 1, py, 5, 9);
+                        g2.fillOval(px + 5, py + 3, 5, 8);
+                        g2.setColor(detalheSecundario);
+                        g2.drawLine(px + 3, py + 2, px + 7, py + 8);
+                        g2.drawLine(px + 7, py + 5, px + 10, py + 10);
+                        g2.setColor(detalhe);
+                        break;
+                    case NEVE:
+                        g2.drawLine(px + 5, py, px + 5, py + 10);
+                        g2.drawLine(px, py + 5, px + 10, py + 5);
+                        g2.drawLine(px + 1, py + 1, px + 9, py + 9);
+                        g2.drawLine(px + 9, py + 1, px + 1, py + 9);
+                        g2.setColor(detalheSecundario);
+                        g2.fillOval(px + 4, py + 4, 3, 3);
+                        g2.setColor(detalhe);
+                        break;
+                    default:
+                        throw new IllegalStateException("Ambiente desconhecido.");
+                }
+            }
+        }
     }
 
     private static Color brighter(Color cor) {
@@ -650,29 +1113,30 @@ public class PainelJogo extends JPanel {
         elementos.add(comida);
 
         Graphics2D tabuleiro = (Graphics2D) g2.create();
-        tabuleiro.translate(0, ALTURA_CABECALHO);
+        tabuleiro.translate(margemHorizontalTabuleiro(), ALTURA_CABECALHO);
         double progresso = estado == Estado.JOGANDO
                 ? (double) tempoAcumuladoNs / intervaloMovimentoNs()
                 : 1.0;
         // Usa polimorfismo para desenhar a cobrinha e a comida no espaço do tabuleiro.
         for (ElementoJogo elemento : elementos) {
-            elemento.desenhar(tabuleiro, TAMANHO_CELULA, progresso);
+            elemento.desenhar(tabuleiro, tamanhoCelula(), progresso);
         }
         tabuleiro.dispose();
     }
 
     private void desenharMensagem(Graphics2D g2) {
         // Sobrepõe o tabuleiro com um cartão de início, pausa, vitória ou derrota.
-        int largura = COLUNAS * TAMANHO_CELULA;
-        int altura = LINHAS * TAMANHO_CELULA;
+        int largura = larguraTabuleiro();
+        int altura = alturaTabuleiro();
+        int margem = margemHorizontalTabuleiro();
         g2.setComposite(AlphaComposite.SrcOver.derive(0.68f));
         g2.setColor(FUNDO);
-        g2.fill(new Rectangle2D.Double(0, ALTURA_CABECALHO, largura, altura));
+        g2.fill(new Rectangle2D.Double(margem, ALTURA_CABECALHO, largura, altura));
         g2.setComposite(AlphaComposite.SrcOver);
 
-        int cartaoLargura = 450;
+        int cartaoLargura = Math.min(450, largura - 20);
         int cartaoAltura = 208;
-        int cartaoX = (getWidth() - cartaoLargura) / 2;
+        int cartaoX = margem + (largura - cartaoLargura) / 2;
         int cartaoY = ALTURA_CABECALHO + (altura - cartaoAltura) / 2;
 
         // Suaviza a entrada do cartão sem animar os outros estados.
@@ -737,8 +1201,8 @@ public class PainelJogo extends JPanel {
         desenharTextoCentralizado(g2, titulo, cartaoY + 79, 27, Font.BOLD, TEXTO);
         desenharTextoCentralizado(g2, detalhe, cartaoY + 106, 14, Font.PLAIN, TEXTO_SECUNDARIO);
 
-        int botaoLargura = 322;
-        int botaoX = (getWidth() - botaoLargura) / 2;
+        int botaoLargura = Math.min(322, cartaoLargura - 40);
+        int botaoX = margem + (largura - botaoLargura) / 2;
         int botaoY = cartaoY + 124;
         botaoIniciar = new Rectangle(botaoX, botaoY, botaoLargura, 37);
         botaoAcao.setBounds(botaoIniciar);
@@ -766,7 +1230,9 @@ public class PainelJogo extends JPanel {
         g2.setFont(new Font("SansSerif", estilo, tamanho));
         g2.setColor(cor);
         FontMetrics metricas = g2.getFontMetrics();
-        g2.drawString(texto, (getWidth() - metricas.stringWidth(texto)) / 2, y);
+        int x = margemHorizontalTabuleiro()
+                + (larguraTabuleiro() - metricas.stringWidth(texto)) / 2;
+        g2.drawString(texto, x, y);
     }
 
     /** Estados que determinam os controles e a apresentação da partida. */
@@ -775,5 +1241,167 @@ public class PainelJogo extends JPanel {
         JOGANDO,
         PAUSADO,
         FIM
+    }
+
+    private enum Mapa {
+        PEQUENO("🔹", "Pequeno", 20, 20, 20),
+        MEDIO("🔷", "Médio", 30, 30, 20),
+        GRANDE("🔶", "Grande", 40, 40, 16);
+
+        private final String emoji;
+        private final String nome;
+        private final int colunas;
+        private final int linhas;
+        private final int tamanhoCelula;
+        private final String rotulo;
+
+        Mapa(String emoji, String nome, int colunas, int linhas, int tamanhoCelula) {
+            this.emoji = emoji;
+            this.nome = nome;
+            this.colunas = colunas;
+            this.linhas = linhas;
+            this.tamanhoCelula = tamanhoCelula;
+            this.rotulo = nome + " (" + colunas + " x " + linhas + ")";
+        }
+    }
+
+    private enum Ambiente {
+        ILHA(
+                "🏝️", "Ilha", "ILHA",
+                new Color(20, 83, 89), new Color(45, 212, 191), new Color(250, 204, 21)),
+        VULCAO(
+                "🌋", "Vulcão", "VULCÃO",
+                new Color(54, 35, 39), new Color(251, 146, 60), new Color(239, 68, 68)),
+        FLORESTA(
+                "🌲", "Floresta", "FLORESTA",
+                new Color(27, 75, 55), new Color(74, 222, 128), new Color(163, 230, 53)),
+        NEVE(
+                "❄️", "Neve", "NEVE",
+                new Color(52, 88, 121), new Color(125, 211, 252), new Color(224, 242, 254));
+        private final String emoji;
+        private final String nome;
+        private final String rotulo;
+        private final Color corFundo;
+        private final Color corDestaque;
+        private final Color corTextura;
+
+        Ambiente(
+                String emoji,
+                String nome,
+                String rotulo,
+                Color corFundo,
+                Color corDestaque,
+                Color corTextura) {
+            this.emoji = emoji;
+            this.nome = nome;
+            this.rotulo = rotulo;
+            this.corFundo = corFundo;
+            this.corDestaque = corDestaque;
+            this.corTextura = corTextura;
+        }
+    }
+
+    private static class AmostraMapa implements Icon {
+        private final Mapa mapa;
+
+        AmostraMapa(Mapa mapa) {
+            this.mapa = mapa;
+        }
+
+        @Override
+        public int getIconWidth() {
+            return 18;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 16;
+        }
+
+        @Override
+        public void paintIcon(Component componente, Graphics graficos, int x, int y) {
+            Graphics2D g2 = (Graphics2D) graficos.create();
+            int divisao = mapa == Mapa.PEQUENO ? 2 : mapa == Mapa.MEDIO ? 3 : 4;
+            int tamanho = divisao == 4 ? 3 : 4;
+            int espacamento = 1;
+            Color cor = mapa == Mapa.PEQUENO
+                    ? new Color(74, 222, 128)
+                    : mapa == Mapa.MEDIO ? new Color(56, 189, 248) : new Color(251, 146, 60);
+            for (int linha = 0; linha < divisao; linha++) {
+                for (int coluna = 0; coluna < divisao; coluna++) {
+                    int px = x + 1 + coluna * (tamanho + espacamento);
+                    int py = y + 1 + linha * (tamanho + espacamento);
+                    g2.setColor(cor);
+                    g2.fillRoundRect(px, py, tamanho, tamanho, 2, 2);
+                }
+            }
+            g2.dispose();
+        }
+    }
+
+    private static class AmostraFormato implements Icon {
+        private final Cobrinha.Formato formato;
+        private final Color cor;
+
+        AmostraFormato(Cobrinha.Formato formato, Color cor) {
+            this.formato = formato;
+            this.cor = cor;
+        }
+
+        @Override
+        public int getIconWidth() {
+            return 42;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 18;
+        }
+
+        @Override
+        public void paintIcon(Component componente, Graphics graficos, int x, int y) {
+            Graphics2D g2 = (Graphics2D) graficos.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            for (int i = 0; i < 3; i++) {
+                Shape forma = criarFormaFormato(formato, x + i * 12, y + 3, 10, 12);
+                g2.setColor(new Color(5, 10, 20, 70));
+                Shape sombra = criarFormaFormato(formato, x + i * 12 + 1, y + 4, 10, 12);
+                g2.fill(sombra);
+                g2.setColor(i == 2 ? cor.brighter() : cor);
+                g2.fill(forma);
+                g2.setColor(new Color(255, 255, 255, 75));
+                g2.draw(forma);
+            }
+            g2.dispose();
+        }
+    }
+
+    private static class AmostraCor implements Icon {
+        private final Color cor;
+
+        AmostraCor(Color cor) {
+            this.cor = cor;
+        }
+
+        @Override
+        public int getIconWidth() {
+            return 18;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return 16;
+        }
+
+        @Override
+        public void paintIcon(Component componente, Graphics graficos, int x, int y) {
+            Graphics2D g2 = (Graphics2D) graficos.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(cor);
+            g2.fillRoundRect(x + 1, y + 1, 15, 13, 5, 5);
+            g2.setColor(ajustarContraste(cor, 0.65f));
+            g2.drawRoundRect(x + 1, y + 1, 15, 13, 5, 5);
+            g2.dispose();
+        }
     }
 }

@@ -15,9 +15,12 @@ Jogo arcade desenvolvido em Java com Swing. Controle a cobrinha, colete a comida
 
 - Movimento interpolado e controles por teclado.
 - Oito variedades de frutas, incluindo uma fruta dourada rara, com poderes próprios.
+- Frutas ilustradas com silhuetas e detalhes próprios para facilitar a identificação.
 - Pontuação, crescimento e detecção de colisões.
 - Pausa, reinício e condição de vitória ao preencher o tabuleiro.
-- Seletores independentes para personalizar a cor da cobrinha e do fundo do tabuleiro.
+- Ambientes Ilha, Vulcão, Floresta e Neve, com paisagens e texturas próprias.
+- Mapas Pequeno (20 x 20), Médio (30 x 30) e Grande (40 x 40).
+- Paletas rápidas para configurar a cor e o formato da cobrinha antes da partida.
 - Interface Swing sem dependências externas.
 
 ## Requisitos e execução
@@ -39,10 +42,13 @@ java -cp out br.com.jogopoo.Main
 | Mover | Setas ou **W, A, S, D** |
 | Começar ou reiniciar | **Espaço**, **Enter** ou botão na tela |
 | Pausar ou continuar | **P** ou **Esc** |
-| Alterar cor da cobrinha | Botão **Cobrinha** no cabeçalho |
-| Alterar fundo | Botão **Fundo** no cabeçalho |
+| Alterar cor da cobrinha | Botão **COBRA** no cabeçalho |
+| Alterar ambiente e tamanho do mapa | Botão com o nome do ambiente atual |
+| Alterar formato da cobrinha | Botão com o formato atual |
 
-Ao abrir o seletor de cor durante uma partida, o jogo pausa temporariamente.
+No menu do ambiente, escolha Ilha, Vulcão, Floresta ou Neve e o tamanho do mapa. Cor, formato, ambiente e tamanho do mapa só podem ser alterados antes de iniciar ou após o fim da partida; os seletores ficam bloqueados durante o jogo e enquanto estiver pausado. Escolha entre os formatos quadrado, arredondado, redondo e diamante. A opção **Escolher outra cor...** abre o seletor personalizado quando a configuração está liberada.
+
+Os seletores mostram emojis e miniaturas para identificar os ambientes, tamanhos de mapa e formatos da cobrinha.
 
 ## Poderes das frutas
 
@@ -89,6 +95,7 @@ classDiagram
         -pontuacao int
         -escudoAtivo boolean
         -corFundoTabuleiro Color
+        -mapaSelecionado Mapa
         +PainelJogo()
     }
     class ElementoJogo {
@@ -102,12 +109,15 @@ classDiagram
     class Cobrinha {
         -corpo List~Point~
         -direcao Direcao
+        -formato Formato
         +mover() void
         +crescer() void
         +crescer(segmentos) void
         +encolher(segmentos) void
         +envolverNasBordas(largura, altura) void
         +mudarDirecao(direcao) void
+        +getFormato() Formato
+        +definirFormato(formato) void
         +desenhar(graficos, tamanhoCelula, progresso) void
     }
     class Comida {
@@ -134,6 +144,19 @@ classDiagram
         ESQUERDA
         DIREITA
     }
+    class Formato {
+        <<enumeration>>
+        QUADRADO
+        ARREDONDADO
+        REDONDO
+        DIAMANTE
+    }
+    class Mapa {
+        <<enumeration>>
+        PEQUENO
+        MEDIO
+        GRANDE
+    }
     class Estado {
         <<enumeration>>
         INICIO
@@ -141,6 +164,7 @@ classDiagram
         PAUSADO
         FIM
     }
+    PainelJogo --> Mapa : seleciona
 
     Main ..> JogoCobrinha : inicia
     JogoCobrinha *-- PainelJogo : exibe
@@ -152,6 +176,7 @@ classDiagram
     ElementoJogo <|-- Cobrinha
     ElementoJogo <|-- Comida
     Cobrinha --> Direcao : usa
+    Cobrinha --> Formato : usa
 ```
 
 ## Orientação a objetos
@@ -212,7 +237,7 @@ O painel percorre os objetos usando o tipo comum `ElementoJogo` e chama o mesmo 
 
 ```java
 for (ElementoJogo elemento : elementos) {
-    elemento.desenhar(tabuleiro, TAMANHO_CELULA, progresso);
+    elemento.desenhar(tabuleiro, tamanhoCelula(), progresso);
 }
 ```
 
